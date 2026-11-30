@@ -45,7 +45,9 @@ def _build_cache(
     # The "v2:" prefix makes a protocol-v1 cache miss deterministically
     # rather than relying on its now-invalid shape failing validation.
     bound_hash = sha256(f"v2:{url}:{manifest.hash()}".encode()).hexdigest()
-    return FileCache(cache_file=cache_file, hash=bound_hash)
+    return FileCache(
+        cache_file=cache_file, hash=bound_hash, fields=manifest.login_fields()
+    )
 
 
 def _build_remote_fakts(

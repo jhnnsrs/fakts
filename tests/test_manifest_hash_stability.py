@@ -1,8 +1,7 @@
-"""The login manifest is built on arkitekt-spec's AppManifest, and its hash did not move.
+"""The login hash is pinned: a changed hash sends every app back through the device-code login.
 
-The hash keys the token cache and binds a grant, so a changed hash sends every app
-back through the device-code login. The digests below were computed with fakts'
-own Manifest before it was built on the spec.
+Digests from fakts' own Manifest before it was built on the spec; the second moved
+when requirement descriptions left the hash.
 """
 
 from typing import Any, TypedDict
@@ -48,7 +47,7 @@ VECTORS: list[HashVector] = [
             "device_id": "dev-1",
             "public_sources": [{"kind": "github", "url": "https://github.com/x/y"}],
         },
-        "hash": "de81a64bdfb85ed125301d4c30f1f5562e50bc49a201c7489b07aea528c53dbf",
+        "hash": "2fc4354e33b74ea915a75dad8b53724909a5add1dfc28c578406fd0a1895f456",
     },
     {
         "manifest": {
@@ -74,6 +73,17 @@ def test_the_spec_identity_fields_do_not_move_the_hash() -> None:
         Manifest(**base, author="someone", entrypoint="main:api").hash()
         == VECTORS[0]["hash"]
     )
+
+
+def test_a_requirement_description_does_not_move_the_hash() -> None:
+    manifest = VECTORS[1]["manifest"]
+    reworded = {
+        **manifest,
+        "requirements": [
+            {**r, "description": "reworded"} for r in manifest["requirements"]
+        ],
+    }
+    assert Manifest(**reworded).hash() == VECTORS[1]["hash"]
 
 
 def test_the_login_manifest_is_the_spec_manifest() -> None:

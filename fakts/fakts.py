@@ -768,6 +768,8 @@ class Fakts(KoiledModel):
             if getattr(self.cache, "hash", None) == "":
                 # FaktsCache declares no hash: only caches that have one bind it.
                 setattr(self.cache, "hash", self.manifest.hash())  # noqa: B010
+                if getattr(self.cache, "fields", False) is None:
+                    setattr(self.cache, "fields", self.manifest.login_fields())  # noqa: B010
 
             # L4: a refresh-based session is credential state, not just config.
             # Without somewhere to persist it, every restart re-authenticates

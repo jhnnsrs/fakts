@@ -4,6 +4,7 @@ import logging
 import os
 import stat
 import uuid
+from typing import Any
 
 import pydantic
 
@@ -111,6 +112,29 @@ def _group_may_contain_others(gid: int, owner_uid: int) -> bool:
     return bool(members - {owner})
 
 
+def changed_login_fields(
+    saved: dict[str, Any] | None, current: dict[str, Any] | None
+) -> str:
+    """``"version, requirements (+rekuest -mikro)"``; empty when either side is unknown or none differ."""
+    if not saved or not current:
+        return ""
+    changed = []
+    for name in sorted(saved.keys() | current.keys()):
+        before, after = saved.get(name), current.get(name)
+        if before == after:
+            continue
+        if name == "requirements":
+            old = {r.get("key") for r in before or []}
+            new = {r.get("key") for r in after or []}
+            delta = " ".join(
+                [f"+{k}" for k in sorted(new - old)]
+                + [f"-{k}" for k in sorted(old - new)]
+            )
+            name = f"requirements ({delta})" if delta else name
+        changed.append(name)
+    return ", ".join(changed)
+
+
 def _as_utc(moment: datetime.datetime) -> datetime.datetime:
     """``moment`` as an aware UTC datetime; naive ones (caches written before
     fakts stamped them in UTC) are read as local time."""
@@ -123,6 +147,8 @@ class CacheFile(pydantic.BaseModel):
     fakts: ActiveFakts
     created: datetime.datetime
     hash: str = ""
+    fields: dict[str, Any] | None = None
+    """What the hash covers (``Manifest.login_fields``), to name what changed."""
 
 
 class FileCache(pydantic.BaseModel):
@@ -175,6 +201,10 @@ class FileCache(pydantic.BaseModel):
         description="Validating against the hash of the config",
     )
     """The hash to validate the cache against (if this value differes from the one in the cache, the grant will be reloaded)"""
+    fields: dict[str, Any] | None = None
+    """What ``hash`` was made from, stored with the session to name what changed on a miss."""
+
+    _told: bool = pydantic.PrivateAttr(default=False)
 
     expires_in: int | None = None
     """When should the cache expire"""
@@ -222,6 +252,7 @@ class FileCache(pydantic.BaseModel):
             return None
 
         if self.hash and cache.hash != self.hash:
+            self._tell_mismatch(cache)
             return None
 
         if self.expires_in and _as_utc(cache.created) + datetime.timedelta(
@@ -230,6 +261,19 @@ class FileCache(pydantic.BaseModel):
             return None
 
         return cache.fakts
+
+    def _tell_mismatch(self, cache: CacheFile) -> None:
+        """Say once why the saved session is not used; later misses are mid-run re-reads."""
+        changed = changed_login_fields(cache.fields, self.fields)
+        log = logger.debug if self._told else logger.warning
+        self._told = True
+        log(
+            "Not using the saved login at %s: %s. Logging in again.",
+            self.cache_file,
+            f"{changed} changed since it was made"
+            if changed
+            else "it was saved by an older fakts, or for another app declaration or server",
+        )
 
     @staticmethod
     def _warn_about_permissions(path: str) -> None:
@@ -390,7 +434,10 @@ class FileCache(pydantic.BaseModel):
         """Write ``value`` to the cache file, atomically and private (0600)."""
 
         cache = CacheFile(
-            fakts=value, created=datetime.datetime.now(datetime.UTC), hash=self.hash
+            fakts=value,
+            created=datetime.datetime.now(datetime.UTC),
+            hash=self.hash,
+            fields=self.fields,
         )
 
         # This file holds a live, rotating refresh token, so it is created

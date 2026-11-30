@@ -107,6 +107,29 @@ async def test_filecache_hash_mismatch_invalidates(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_hash_mismatch_says_what_changed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    cache_file = str(tmp_path / "cache.json")
+    saved = Manifest(identifier="app", version="1", requirements=[])
+    current = Manifest(
+        identifier="app",
+        version="1",
+        requirements=[Requirement(key="rekuest", service="live.arkitekt.rekuest")],
+    )
+    await FileCache(
+        cache_file=cache_file, hash=saved.hash(), fields=saved.login_fields()
+    ).aset(make_fakts_value())
+
+    with caplog.at_level("WARNING", logger="fakts.cache.file"):
+        await FileCache(
+            cache_file=cache_file, hash=current.hash(), fields=current.login_fields()
+        ).aload()
+
+    assert "requirements (+rekuest)" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_filecache_expiry_returns_none(tmp_path: Path) -> None:
     cache_file = str(tmp_path / "cache.json")
     # Hand-write a cache file created well in the past.

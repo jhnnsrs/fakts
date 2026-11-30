@@ -2,7 +2,7 @@ import json
 import os
 from enum import Enum
 from hashlib import sha256
-from typing import Literal
+from typing import Any, Literal
 
 from arkitekt_spec import AppManifest, Requirement
 from arkitekt_spec.declare.wiring import Alias
@@ -287,10 +287,9 @@ LOGIN_HASH_FIELDS = (
     "public_sources",
     "description",
 )
-#: What of each requirement / public source the login hash covers. Pinned: the
-#: fields that were hashed when these became fixed (see
-#: tests/test_manifest_hash_stability.py).
-REQUIREMENT_HASH_FIELDS = ("key", "service", "optional", "description")
+#: What of each requirement / public source the login hash covers (see
+#: tests/test_manifest_hash_stability.py). No description: rewording one is no new login.
+REQUIREMENT_HASH_FIELDS = ("key", "service", "optional")
 PUBLIC_SOURCE_HASH_FIELDS = ("kind", "url")
 
 
@@ -316,18 +315,13 @@ class Manifest(AppManifest):
     """ A manifest is written in code: a misspelled field must fail, not vanish. """
 
     def hash(self) -> str:
-        """Hash the manifest
+        """The login hash: a saved session is used only by a manifest that hashes the same."""
+        return sha256(
+            json.dumps(self.login_fields(), sort_keys=True).encode()
+        ).hexdigest()
 
-        A manifest describes all the  metadata of an app. This method
-        hashes the manifest to create a unique hash for the current configuration of the app.
-        This hash can be used to check if the app has changed since the last time it was run,
-        and can be used to invalidate caches.
-
-        Returns:
-            str: The hash of the manifest
-
-        """
-
+    def login_fields(self) -> dict[str, Any]:
+        """What :meth:`hash` covers, normalised; a cache keeps it to say what changed."""
         # Only the fields that have always identified a login. The spec's newer
         # identity fields (``author``, ``entrypoint``) are left out on purpose:
         # adding them would change every app's hash, and with it the cache key and
@@ -357,11 +351,7 @@ class Manifest(AppManifest):
             key=lambda x: (x["kind"], x["url"]),
         )
         unsorted_dict["scopes"] = sorted(unsorted_dict.get("scopes") or [])
-
-        # JSON encode the dictionary
-        json_dd = json.dumps(unsorted_dict, sort_keys=True)
-        # Hash the JSON encoded dictionary
-        return sha256(json_dd.encode()).hexdigest()
+        return unsorted_dict
 
     @field_validator("identifier", mode="after")
     def check_identifier(cls, v: str) -> str:
