@@ -134,10 +134,10 @@ def test_the_mesh_key_survives_refreshes() -> None:
         skew=0,
     )
     assert refreshed.mesh == first.mesh
-    # And it is cached with the rest.
-    assert (
-        ActiveFakts.model_validate_json(refreshed.model_dump_json()).mesh == first.mesh
-    )
+    # Saved without the key: it lives minutes, a later join gets a fresh one.
+    assert ActiveFakts.model_validate_json(
+        refreshed.model_dump_json()
+    ).mesh == MeshClaim(ionscale_coord_url="https://mesh.test")
 
 
 # --- resolution ------------------------------------------------------------

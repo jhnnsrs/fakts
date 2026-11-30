@@ -37,10 +37,11 @@ def peer_fakts(lab: MeshLab, *, with_key: bool = True) -> ActiveFakts:
         identifier="test_instance",
         aliases=[Alias(id="peer", host=lab.peer, port=80, challenge="ht", kind="mesh")],
     )
-    if with_key:
-        value.mesh = MeshClaim(
-            ionscale_auth_key=lab.app_key, ionscale_coord_url=lab.coord_url
-        )
+    # Without the key: as a saved login has it.
+    value.mesh = MeshClaim(
+        ionscale_auth_key=lab.app_key if with_key else None,
+        ionscale_coord_url=lab.coord_url,
+    )
     return value
 
 
