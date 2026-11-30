@@ -70,6 +70,8 @@ class RemoteGrant(BaseModel):
         # that leave it off the key publish it in the well-known document.
         if active.mesh and not active.mesh.ionscale_coord_url:
             active.mesh.ionscale_coord_url = endpoint.mesh_coord_url
+        if active.mesh and not active.mesh.mesh_key_endpoint:
+            active.mesh.mesh_key_endpoint = endpoint.mesh_key_endpoint
         return active
 
     async def arenew(self, active: ActiveFakts) -> TokenResponse | None:

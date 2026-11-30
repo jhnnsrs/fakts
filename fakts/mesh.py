@@ -14,22 +14,28 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import logging
 import os
 import platform
 import re
+import ssl
 import sys
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol, TypeVar, cast
+from urllib.parse import urlparse
 
+import aiohttp
 from arkitekt_spec.declare.wiring import MeshError as AliasMeshError
 from arkitekt_spec.declare.wiring import TurnInfo
 from pydantic import BaseModel, ConfigDict, Field
 
+from fakts import oauth2
 from fakts.errors import FaktsError
-from fakts.models import ActiveFakts, Manifest
+from fakts.models import ActiveFakts, Manifest, SelfFakt
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +44,8 @@ class MeshError(FaktsError, AliasMeshError):
     """The mesh node could not be started, or did not connect.
 
     ``code`` is the node's own error code, as the Rust client reports it: ``needs_login``, ``locked``, ``login``,
-    ``timeout``, ``locked_out``, ``start``, or ``None`` when fakts itself
-    refused (the bindings are missing, the mesh is not running, ...).
+    ``timeout``, ``locked_out``, ``start``; Lok's refusal of a fresh key: ``online``, ``throttled``;
+    or ``None`` when fakts itself refused (the bindings are missing, ...).
     """
 
     def __init__(self, message: str, code: str | None = None) -> None:
@@ -61,7 +67,42 @@ NOT_INSTALLED = (
     "them from source, which needs a Rust toolchain"
 )
 
-NO_KEY = "This app holds no mesh key and no joined node: the server granted none (mesh access was opted out of, or the organization has no mesh). To join, allow mesh access and authorize the app again without the cache"
+NO_KEY = "The server granted this app no mesh access (it was opted out of, or the organization has no mesh). To join, allow mesh access and log the app in again"
+
+NO_RENEWAL = "The node needs a fresh mesh key, and this login does not say where to get one (it was saved by an older fakts): log the app in again"
+
+#: Lok's refusals of a fresh key (``POST mesh_key_endpoint``), by HTTP status.
+RENEW_REFUSALS = {
+    401: (
+        "The login can no longer get a mesh key: log the app in again",
+        "needs_login",
+    ),
+    403: (
+        "No mesh access is granted to this app on this device: allow mesh access and log the app in again",
+        "needs_login",
+    ),
+    409: (
+        "Another node of this app is on the mesh with this login (another machine, or a process not sharing its node): Lok gives out no second key while it is online",
+        "online",
+    ),
+    429: (
+        "A mesh key was issued to this app less than a minute ago: try again in a minute",
+        "throttled",
+    ),
+}
+
+RENEW_TIMEOUT = 15
+"""Seconds asking Lok for a fresh key may take."""
+
+ADVERT = "proxy.json"
+"""In a node's state directory: the proxy of the process running it, for the
+app's other processes (owner-only; the url carries the proxy's credentials)."""
+
+FOLLOW_EVERY = 5.0
+"""Seconds between a borrowing process's tries to take over a node."""
+
+REJOIN = ("needs_login", "login")
+"""Start failures a fresh key mends: not joined, key expired or refused."""
 
 
 def bindings_installed() -> bool:
@@ -230,6 +271,112 @@ def hostname_label(raw: str) -> str:
     """A DNS label: lowercase alphanumerics and dashes, at most 63 characters."""
     label = re.sub(r"[^a-z0-9]", "-", raw.lower())[:63].strip("-")
     return label or "arkitekt-app"
+
+
+def node_name(identifier: str, coord_url: str, me: SelfFakt) -> str:
+    """``{app}-{mesh}-{org}-{sub}``: one node per app, mesh and membership, the unit Lok grants.
+
+    No hub: one grant (membership, app, device) reaches every hub of the app's
+    sessions. arkirust names nodes alike (same vector in both test suites).
+    """
+    mesh = sha256(coord_url.rstrip("/").encode()).hexdigest()[:6]
+    who = (
+        f"{me.organization}-{me.sub}"
+        if me.organization and me.sub
+        else me.deployment_name
+    )
+    return f"{hostname_label(identifier)}-{mesh}-{hostname_label(who)}"
+
+
+def _same_origin(left: str, right: str) -> bool:
+    a, b = urlparse(left), urlparse(right)
+    return (a.scheme, a.hostname, a.port) == (b.scheme, b.hostname, b.port)
+
+
+async def arenew_key(
+    fakts: ActiveFakts,
+    token: str,
+    *,
+    ssl_context: ssl.SSLContext,
+    allow_insecure_transport: bool,
+) -> str:
+    """A fresh key for this login's node from Lok's ``mesh_key_endpoint``; it revokes the one before."""
+    endpoint = fakts.mesh.mesh_key_endpoint if fakts.mesh else None
+    if not endpoint:
+        raise MeshError(NO_RENEWAL, "needs_login")
+    try:
+        oauth2.check_transport(endpoint, allow_insecure_transport)
+    except Exception as e:
+        raise MeshError(f"Not asking {endpoint} for a mesh key: {e}") from e
+    if not _same_origin(endpoint, fakts.auth.token_endpoint):
+        raise MeshError(
+            f"Not asking {endpoint} for a mesh key: it is not where this app logged in"
+        )
+    try:
+        async with (
+            oauth2.client_session(
+                ssl_context,
+                timeout=RENEW_TIMEOUT,
+                headers={
+                    "Accept": "application/json",
+                    "Authorization": f"Bearer {token}",
+                },
+            ) as session,
+            session.post(endpoint, allow_redirects=False) as resp,
+        ):
+            status = resp.status
+            try:
+                body = await resp.json(content_type=None)
+            except ValueError:
+                body = None
+    except (aiohttp.ClientError, TimeoutError) as e:
+        raise MeshError(f"Could not ask {endpoint} for a mesh key: {e}") from e
+    if status in RENEW_REFUSALS:
+        message, code = RENEW_REFUSALS[status]
+        raise MeshError(message, code)
+    mesh = body.get("mesh") if isinstance(body, dict) else None
+    key = mesh.get("ionscale_auth_key") if isinstance(mesh, dict) else None
+    if status != 200 or not isinstance(key, str) or not key:
+        raise MeshError(f"{endpoint} gave no mesh key (HTTP {status})", "start")
+    logger.info("Got a fresh mesh key from %s", endpoint)
+    return key
+
+
+@dataclass(frozen=True)
+class Borrowed:
+    """The proxy of the process that runs this app's node."""
+
+    proxy_url: str
+
+
+def _advertise(statedir: Path, proxy_url: str) -> None:
+    """Tell the app's other processes this one runs the node (owner-only file)."""
+    tmp = statedir / f".{ADVERT}.{os.getpid()}"
+    fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+    try:
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
+        os.write(fd, json.dumps({"proxy_url": proxy_url}).encode())
+    finally:
+        os.close(fd)
+    os.replace(tmp, statedir / ADVERT)
+
+
+def _advertised(statedir: Path) -> str | None:
+    try:
+        url = json.loads((statedir / ADVERT).read_text()).get("proxy_url")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return url if isinstance(url, str) and url else None
+
+
+def _withdraw(statedir: Path, proxy_url: str) -> None:
+    """Remove the advert, if it is still this process's."""
+    if _advertised(statedir) == proxy_url:
+        try:
+            (statedir / ADVERT).unlink()
+        except OSError:
+            pass
 
 
 class _MeshTurnInfo(Protocol):
@@ -502,7 +649,11 @@ class MeshRoute:
     """
 
     def __init__(
-        self, mesh: MeshOptions | MeshProxy | None, manifest: Manifest
+        self,
+        mesh: MeshOptions | MeshProxy | None,
+        manifest: Manifest,
+        renew: Callable[[ActiveFakts], Awaitable[str]] | None = None,
+        on_change: Callable[[], None] | None = None,
     ) -> None:
         self.options = mesh if isinstance(mesh, MeshOptions) else None
         self.proxy = mesh.url if isinstance(mesh, MeshProxy) else None
@@ -518,6 +669,12 @@ class MeshRoute:
         """Why the running node is no way into the mesh any more: its
         coordination server stopped taking it (its key expired, it was
         removed). Mesh aliases then say so instead of timing out one by one."""
+        self.borrowed: str | None = None
+        """The proxy of the process running this app's node, when it is not run here."""
+        self._renew = renew
+        """A fresh mesh key for the login's node (``POST mesh_key_endpoint``)."""
+        self._on_change = on_change or (lambda: None)
+        """Called when the route moves: aliases resolved through the old one are stale."""
         self._start: asyncio.Task[Route] | None = None
         self._watch: asyncio.Task[None] | None = None
         self._closed = False
@@ -535,6 +692,8 @@ class MeshRoute:
         """The route if it costs nothing to use: a proxy, or a node already up."""
         if self.proxy:
             return self.proxy, None
+        if self.borrowed:
+            return self.borrowed, None
         if self.node is not None and self.refused is None:
             return self.node.proxy_url, self.node
         return None
@@ -584,15 +743,60 @@ class MeshRoute:
                 f"The mesh node could not start: {type(e).__name__}: {e}"
             )
             return None, None, self.error
+        if isinstance(node, Borrowed):
+            self.borrowed = node.proxy_url
+            self.started_at = asyncio.get_running_loop().time()
+            self._watch = asyncio.ensure_future(self._afollow(fakts, node.proxy_url))
+            return node.proxy_url, None, None
         if self._closed:
             # The block was left while the node was still starting.
             node.close()
             self.error = MeshError("The mesh node was closed while it was starting")
             return None, None, self.error
+        self._own(node)
+        return node.proxy_url, node, None
+
+    def _own(self, node: NativeNode) -> None:
+        """Run ``node`` here, and offer its proxy to the app's other processes."""
         self.node = node
         self.started_at = asyncio.get_running_loop().time()
         self._watch = asyncio.ensure_future(self._awatch(node))
-        return node.proxy_url, node, None
+        try:
+            _advertise(node.statedir, node.proxy_url)
+        except OSError:
+            logger.debug("Could not advertise the mesh proxy", exc_info=True)
+
+    async def _afollow(self, fakts: ActiveFakts, proxy_url: str) -> None:
+        """While borrowing, take the node over once its process let go of it.
+
+        The node's lock decides: each try either starts the node here or finds
+        it held again (by the same process, or one that took over first).
+        """
+        while not self._closed:
+            await asyncio.sleep(FOLLOW_EVERY)
+            try:
+                got = await self._anode(fakts)
+            except MeshError as e:
+                logger.warning(
+                    "The process running this app's mesh node is gone, and none could start here: %s",
+                    e,
+                )
+                self.borrowed, self.refused = None, e
+                self._on_change()
+                return
+            if isinstance(got, Borrowed):
+                if got.proxy_url != proxy_url:
+                    proxy_url = self.borrowed = got.proxy_url
+                    self._on_change()
+                continue
+            if self._closed:
+                got.close()
+                return
+            logger.info("Took over this app's mesh node from a process that ended")
+            self.borrowed = None
+            self._own(got)
+            self._on_change()
+            return
 
     async def _awatch(self, node: NativeNode) -> None:
         """Follow the node's standing with its coordination server for as
@@ -611,48 +815,74 @@ class MeshRoute:
                 )
             self.refused = error
 
-    async def _anode(self, fakts: ActiveFakts) -> NativeNode:
-        """Start the mesh node; it lives until the context exits. Its state
-        directory is keyed by the app's identity, so it is joined once (with
-        the key from the first token) and re-used after.
+    async def _anode(self, fakts: ActiveFakts) -> NativeNode | Borrowed:
+        """Start this app's mesh node, or borrow it from the process running it.
+
+        A joined node starts without a key. One that is not joined (or that the
+        mesh no longer takes) joins with this run's login key, else with a fresh
+        one from Lok: saved logins keep no key, it lives minutes.
         """
         assert self.options is not None
         if self.options.auto and not bindings_installed():
             raise MeshError(NOT_INSTALLED)
 
-        me = fakts.self
-        if me.sub and me.organization and me.hub:
-            identity = f"{me.sub}-{me.organization}-{me.hub}"
-        else:
-            identity = sha256(
-                f"{me.deployment_name}:{self.manifest.hash()}".encode()
-            ).hexdigest()[:16]
-        statedir = self.options.node_dir(
-            f"{hostname_label(self.manifest.identifier)}-{hostname_label(identity)}"
-        )
-
         claim = fakts.mesh
-        if claim is None and not NativeNode.has_state(statedir):
+        if claim is None:
             raise MeshError(NO_KEY, "needs_login")
-        # The grant already filled a missing coord url from the well-known;
-        # a joined node remembers its coordination server.
-        coord_url = claim.ionscale_coord_url if claim else None
-        if claim is not None and not coord_url:
-            raise MeshError("The server sent a mesh key but no coordination url")
-
+        coord_url = claim.ionscale_coord_url
+        if not coord_url:
+            raise MeshError(
+                "The server granted mesh access but named no coordination server"
+            )
+        statedir = self.options.node_dir(
+            node_name(self.manifest.identifier, coord_url, fakts.self)
+        )
         device = "".join(
             c for c in (self.manifest.device_id or "") if c.isascii() and c.isalnum()
         )[:8]
         hostname = self.options.hostname or hostname_label(
             f"{self.manifest.identifier}-{device}"
         )
-        return await NativeNode.start(
-            self.options,
-            statedir,
-            hostname,
-            coord_url=coord_url,
-            auth_key=claim.ionscale_auth_key if claim else None,
-        )
+
+        async def join(key: str | None) -> NativeNode | Borrowed:
+            assert self.options is not None
+            try:
+                return await NativeNode.start(
+                    self.options, statedir, hostname, coord_url=coord_url, auth_key=key
+                )
+            except MeshError as e:
+                if e.code == "locked":
+                    return await self._aborrow(statedir, e)
+                raise
+
+        if claim.ionscale_auth_key and not NativeNode.has_state(statedir):
+            try:
+                return await join(claim.ionscale_auth_key)
+            except MeshError as e:
+                if e.code not in REJOIN:
+                    raise
+            claim.ionscale_auth_key = None  # refused: spent or expired
+        else:
+            try:
+                return await join(None)
+            except MeshError as e:
+                if e.code not in REJOIN:
+                    raise
+        if self._renew is None:
+            raise MeshError(NO_RENEWAL, "needs_login")
+        return await join(await self._renew(fakts))
+
+    async def _aborrow(self, statedir: Path, locked: MeshError) -> Borrowed:
+        """The proxy the process holding the node's lock advertises; waits while it joins."""
+        assert self.options is not None
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.options.timeout
+        while (url := _advertised(statedir)) is None:
+            if loop.time() >= deadline:
+                raise locked
+            await asyncio.sleep(0.5)
+        logger.info("Using the mesh node another process of this app runs")
+        return Borrowed(url)
 
     def close(self) -> None:
         """Stop the node, if one was started (or as soon as it has)."""
@@ -661,4 +891,5 @@ class MeshRoute:
             self._watch.cancel()
         if self.node is not None:
             node, self.node = self.node, None
+            _withdraw(node.statedir, node.proxy_url)
             node.close()

@@ -217,12 +217,15 @@ class SelfFakt(BaseModel):
 
 
 class MeshClaim(BaseModel):
-    """A key to join the deployment's mesh, granted once with the first
-    token when the app asked for it (``request_auth_key``) and the approver
-    allowed it. Kept across refreshes: the node joins with it only once."""
+    """Mesh access, granted with the first token when the app asked for it
+    (``request_auth_key``) and the approver allowed it. Kept across refreshes."""
 
-    ionscale_auth_key: str
+    ionscale_auth_key: str | None = Field(default=None, exclude=True)
+    """The key of this run's login. Never saved: it lives minutes, and a node
+    that joins later gets a new one from ``mesh_key_endpoint``."""
     ionscale_coord_url: str | None = None
+    mesh_key_endpoint: str | None = None
+    """Where a fresh key comes from (Lok's well-known ``mesh_key_endpoint``)."""
 
 
 class VersionMismatch(BaseModel):

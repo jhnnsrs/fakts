@@ -75,6 +75,8 @@ class FaktsEndpoint(BaseModel):
     mesh_coord_url: str | None = None
     """The mesh coordination server (ionscale), when the deployment has a
     mesh. A granted mesh key usually names it too."""
+    mesh_key_endpoint: str | None = None
+    """Where a client with a live session gets a fresh mesh key."""
 
     version: str | None = None
     """The version of the server software (informational)"""

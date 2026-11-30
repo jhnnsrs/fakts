@@ -35,7 +35,7 @@ from fakts.errors import (
 from fakts.session import ReauthPolicy, TokenSession
 
 from .challenge import generate_nonce, verify_challenge_signature
-from .mesh import MeshConfig, MeshControl, MeshPath, MeshRoute
+from .mesh import MeshConfig, MeshControl, MeshPath, MeshRoute, arenew_key
 from .models import (
     ActiveFakts,
     Alias,
@@ -423,6 +423,15 @@ class Fakts(KoiledModel):
         """
         return await self._state_session().aget_token(interactive)
 
+    async def _arenew_mesh_key(self, fakts: ActiveFakts) -> str:
+        """A fresh key for this login's mesh node, asked for with its token."""
+        return await arenew_key(
+            fakts,
+            await self.aget_token(),
+            ssl_context=self.ssl_context,
+            allow_insecure_transport=self.allow_insecure_transport,
+        )
+
     # ------------------------------------------------------------------ #
     # Aliases                                                            #
     # ------------------------------------------------------------------ #
@@ -738,7 +747,12 @@ class Fakts(KoiledModel):
 
         state = self._get_state()
         state.enter()
-        self._mesh_route = MeshRoute(self.mesh, self.manifest)
+        self._mesh_route = MeshRoute(
+            self.mesh,
+            self.manifest,
+            renew=self._arenew_mesh_key,
+            on_change=state.invalidate_aliases,
+        )
         self._session = TokenSession(
             state, self, fetch=lambda interactive: self._afetch_token(interactive)
         )

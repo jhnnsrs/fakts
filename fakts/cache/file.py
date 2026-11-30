@@ -260,6 +260,9 @@ class FileCache(pydantic.BaseModel):
         ) < datetime.datetime.now(datetime.UTC):
             return None
 
+        if cache.fakts.mesh is not None:
+            # Files from before keys stopped being saved: the key is long expired.
+            cache.fakts.mesh.ionscale_auth_key = None
         return cache.fakts
 
     def _tell_mismatch(self, cache: CacheFile) -> None:

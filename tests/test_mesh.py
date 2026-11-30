@@ -29,6 +29,7 @@ from fakts.mesh import (
     MeshProxy,
     NativeNode,
     hostname_label,
+    node_name,
 )
 from fakts.models import (
     ActiveFakts,
@@ -1089,3 +1090,83 @@ def test_the_mesh_config_is_one_tagged_union() -> None:
     assert asks_for_a_key(MeshOptions()) is True
     assert asks_for_a_key(MeshProxy(url="http://p:1055")) is False
     assert asks_for_a_key(None) is False
+
+
+def test_a_node_is_named_by_app_mesh_and_membership() -> None:
+    """arkirust names nodes alike: keep this vector in step with its test."""
+    me = SelfFakt(
+        deployment_name="lab",
+        alias=Alias(id="a", host="h"),
+        sub="2",
+        organization="102",
+        hub="90",
+    )
+    assert (
+        node_name("helsinki-protocolapp", "https://mesh.arkitekt.live/", me)
+        == "helsinki-protocolapp-37dc82-102-2"
+    )
+
+
+def renewable(value: ActiveFakts) -> ActiveFakts:
+    """Mesh access as a saved login has it: no key, where to get one."""
+    value.mesh = MeshClaim(
+        ionscale_coord_url="https://mesh.example",
+        mesh_key_endpoint="http://localhost:8000/f/meshkey/",
+    )
+    return value
+
+
+@pytest.mark.asyncio
+async def test_a_node_without_a_key_joins_with_a_fresh_one(
+    fake_arkitekt_mesh: ModuleType,
+    tmp_path: Path,
+    mesh_proxy: MeshProxyServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    FakeNode.proxy = mesh_proxy[0]  # type: ignore[attr-defined]
+
+    async def fresh(self: Fakts, fakts: ActiveFakts) -> str:
+        return "tskey-fresh"
+
+    monkeypatch.setattr(Fakts, "_arenew_mesh_key", fresh)
+    value = renewable(mesh_fakts())
+    fakts = Fakts(
+        grant=CountingGrant(fakts=value),
+        manifest=make_manifest(),
+        mesh=MeshOptions(state_root=tmp_path, timeout=10),
+    )
+    async with fakts:
+        assert fakts._mesh_route is not None
+        proxy, _, error = await fakts._mesh_route.aroute(value)
+    assert error is None and proxy == mesh_proxy[0]
+    assert [s["auth_key"] for s in FakeNode.started] == [None, "tskey-fresh"]
+    # A login's key is never saved: it lives minutes.
+    keyed = MeshClaim(ionscale_auth_key="tskey-secret", ionscale_coord_url="u")
+    assert "tskey-secret" not in keyed.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_a_second_process_borrows_the_running_node(
+    fake_arkitekt_mesh: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value = keyed(mesh_fakts())
+    statedir = MeshOptions(state_root=tmp_path).node_dir(
+        node_name(make_manifest().identifier, "https://mesh.example", value.self)
+    )
+    statedir.mkdir(parents=True)
+    (statedir / "proxy.json").write_text('{"proxy_url": "http://mesh:t@127.0.0.1:9"}')
+
+    async def held(statedir: str, hostname: str, **kw: Any) -> Never:
+        FakeNode.started.append({"statedir": statedir})
+        raise FakeLocked("busy")
+
+    monkeypatch.setattr(FakeNode, "start", staticmethod(held))
+    fakts = Fakts(
+        grant=CountingGrant(fakts=value),
+        manifest=make_manifest(),
+        mesh=MeshOptions(state_root=tmp_path, timeout=1),
+    )
+    async with fakts:
+        assert fakts._mesh_route is not None
+        proxy, node, error = await fakts._mesh_route.aroute(value)
+        assert (proxy, node, error) == ("http://mesh:t@127.0.0.1:9", None, None)
