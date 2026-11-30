@@ -1,7 +1,7 @@
 """The login hash is pinned: a changed hash sends every app back through the device-code login.
 
-Digests from fakts' own Manifest before it was built on the spec; the second moved
-when requirement descriptions left the hash.
+Digests from fakts 6.9.0, when prose (app and requirement descriptions, logo)
+left the hash.
 """
 
 from typing import Any, TypedDict
@@ -26,7 +26,7 @@ VECTORS: list[HashVector] = [
             "version": "0.1.0",
             "scopes": ["openid"],
         },
-        "hash": "c3253e77a90f97c4675523590ba0febcc2c9375174b7ddbb9ef7e21412512cfa",
+        "hash": "818113612d9822711ff0ddea63ca3ea14bc9ab202caa3313698dbec09f7fc8c8",
     },
     {
         "manifest": {
@@ -47,7 +47,7 @@ VECTORS: list[HashVector] = [
             "device_id": "dev-1",
             "public_sources": [{"kind": "github", "url": "https://github.com/x/y"}],
         },
-        "hash": "2fc4354e33b74ea915a75dad8b53724909a5add1dfc28c578406fd0a1895f456",
+        "hash": "c1496c657f1e2985c4e47a4e05299e90d5e5d56194729fbbf06c22809c90a245",
     },
     {
         "manifest": {
@@ -57,7 +57,7 @@ VECTORS: list[HashVector] = [
             "requirements": None,
             "public_sources": None,
         },
-        "hash": "cd432252e48177d2b07f85ee36f3296595f8ac55eb269f92a91567d951b3f802",
+        "hash": "89cc149d1d943a521769be867e878fb4510f1f4d839c56df382236298c3c7223",
     },
 ]
 
@@ -75,10 +75,12 @@ def test_the_spec_identity_fields_do_not_move_the_hash() -> None:
     )
 
 
-def test_a_requirement_description_does_not_move_the_hash() -> None:
+def test_prose_does_not_move_the_hash() -> None:
     manifest = VECTORS[1]["manifest"]
     reworded = {
         **manifest,
+        "description": "reworded",
+        "logo": "http://other",
         "requirements": [
             {**r, "description": "reworded"} for r in manifest["requirements"]
         ],

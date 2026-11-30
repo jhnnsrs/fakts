@@ -278,18 +278,16 @@ class PublicSource(BaseModel):
     url: str
 
 
-#: The fields ``Manifest.hash`` covers: exactly the ones the login manifest had before
-#: it was built on ``arkitekt_spec.AppManifest``, so no existing cache or grant moves.
+#: The fields ``Manifest.hash`` covers: what the app asks for, not how it describes itself.
 LOGIN_HASH_FIELDS = (
     "version",
     "identifier",
     "scopes",
-    "logo",
     "requirements",
     "device_id",
     "public_sources",
-    "description",
 )
+"""No prose (description, logo): rewording an app is no new login."""
 #: What of each requirement / public source the login hash covers (see
 #: tests/test_manifest_hash_stability.py). No description: rewording one is no new login.
 REQUIREMENT_HASH_FIELDS = ("key", "service", "optional")
