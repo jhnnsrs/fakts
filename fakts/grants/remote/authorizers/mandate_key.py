@@ -17,12 +17,13 @@ asymmetry is the server's, not ours.
 import json
 from enum import Enum
 
-from pydantic import BaseModel, SecretStr
+from pydantic import SecretStr
 
 from fakts import oauth2
 from fakts.errors import NeedsReauthenticationError
 from fakts.grants.remote.errors import RetrieveError
 from fakts.grants.remote.models import FaktsEndpoint, SSLContextModel
+from fakts.models import Manifest
 from fakts.oauth2 import TokenResponse
 
 from .device_code import ClientRole
@@ -39,7 +40,7 @@ class HeadlessClientKind(str, Enum):
 class MandateKeyAuthorizer(SSLContextModel):
     """Logs in with a mandate key, and logs in again whenever the access token runs out."""
 
-    manifest: BaseModel
+    manifest: Manifest
     key: SecretStr
     """The mandate key (``FAKTS_MANDATE_KEY``)."""
     requested_client_kind: HeadlessClientKind = HeadlessClientKind.DEVELOPMENT

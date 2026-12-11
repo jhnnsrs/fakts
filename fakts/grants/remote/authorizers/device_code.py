@@ -23,7 +23,7 @@ from enum import Enum
 from urllib.parse import urlparse
 
 import aiohttp
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
 from fakts import oauth2
 from fakts.grants.remote.errors import (
@@ -33,6 +33,7 @@ from fakts.grants.remote.errors import (
     UserDeniedError,
 )
 from fakts.grants.remote.models import FaktsEndpoint, SSLContextModel
+from fakts.models import Manifest
 from fakts.oauth2 import TokenResponse
 
 from .utils import (
@@ -121,7 +122,7 @@ class ClientRole(str, Enum):
 class DeviceCodeAuthorizer(SSLContextModel):
     """Negotiates a session by asking a human to approve the app once."""
 
-    manifest: BaseModel
+    manifest: Manifest
     """The app's manifest. Sent as a nested JSON object, and rendered on the
     consent screen — including individually declinable optional
     requirements."""
