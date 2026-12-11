@@ -77,6 +77,8 @@ class FaktsEndpoint(BaseModel):
     mesh. A granted mesh key usually names it too."""
     mesh_key_endpoint: str | None = None
     """Where a client with a live session gets a fresh mesh key."""
+    settings_endpoint: str | None = None
+    """Where a client with a live session gets its settings' values."""
 
     version: str | None = None
     """The version of the server software (informational)"""

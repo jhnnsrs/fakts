@@ -350,6 +350,7 @@ class TokenSession:
             token_endpoint=previous.auth.token_endpoint,
             report_endpoint=previous.auth.report_endpoint,
             revocation_endpoint=previous.auth.revocation_endpoint,
+            settings_endpoint=previous.auth.settings_endpoint,
             skew=oauth2.TOKEN_EXPIRY_SKEW,
             fallback_client_id=previous.auth.client_id,
         )

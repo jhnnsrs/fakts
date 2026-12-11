@@ -70,6 +70,7 @@ from .models import (
     Requirement,
     VersionMismatch,
 )
+from .settings import SettingsAnswer, SettingsError
 from .testing import TestingFakts, build_testing_fakts
 
 __all__ = [
@@ -96,6 +97,8 @@ __all__ = [
     "Manifest",
     "MeshControl",
     "MeshError",
+    "SettingsAnswer",
+    "SettingsError",
     "MeshOptions",
     "MeshPath",
     "MeshProxy",

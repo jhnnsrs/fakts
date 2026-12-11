@@ -168,7 +168,7 @@ class DeviceCodeAuthorizer(SSLContextModel):
             )
 
         payload = {
-            "manifest": self.manifest.model_dump(),
+            "manifest": self.manifest.wire(),
             "expiration_time_seconds": self.expiration_time_seconds,
             "redirect_uris": self.redirect_uris,
             "requested_client_kind": self.requested_client_kind.value,

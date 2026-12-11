@@ -4,7 +4,7 @@ from enum import Enum
 from hashlib import sha256
 from typing import Any, Literal
 
-from arkitekt_spec import AppManifest, Requirement
+from arkitekt_spec import AppManifest, Requirement, Setting
 from arkitekt_spec.declare.wiring import Alias
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
@@ -169,6 +169,8 @@ class AuthFakt(BaseModel):
     revocation_endpoint: str | None = None
     """Where a logout revokes the session (RFC 7009), when the server
     advertises one. Without it a logout only forgets the session here."""
+    settings_endpoint: str | None = None
+    """Where the app gets its settings' values; None from servers without settings."""
     scopes: list[str] = Field(default_factory=lambda: ["openid", "profile", "email"])
     """The *granted* scopes, as returned by the token endpoint. Under
     per-requirement consent this legitimately differs from what was asked
@@ -291,6 +293,8 @@ LOGIN_HASH_FIELDS = (
 #: What of each requirement / public source the login hash covers (see
 #: tests/test_manifest_hash_stability.py). No description: rewording one is no new login.
 REQUIREMENT_HASH_FIELDS = ("key", "service", "optional")
+#: Hashed only when an app declares settings, so apps without any keep their hash.
+SETTING_HASH_FIELDS = ("key", "kind", "secret", "optional")
 PUBLIC_SOURCE_HASH_FIELDS = ("kind", "url")
 
 
@@ -311,6 +315,8 @@ class Manifest(AppManifest):
     """ The device this app instance runs on; the runtime sets it. ``node_id`` is the
     deprecated spelling, still read from older configs and servers. """
     public_sources: list[PublicSource] | None = Field(default_factory=lambda: [])
+    settings: list[Setting] = Field(default_factory=list)
+    """ The values the app needs at run time, bound by the user on approval. """
 
     model_config = ConfigDict(extra="forbid")
     """ A manifest is written in code: a misspelled field must fail, not vanish. """
@@ -352,7 +358,19 @@ class Manifest(AppManifest):
             key=lambda x: (x["kind"], x["url"]),
         )
         unsorted_dict["scopes"] = sorted(unsorted_dict.get("scopes") or [])
+        if self.settings:
+            unsorted_dict["settings"] = sorted(
+                (
+                    {field: getattr(entry, field) for field in SETTING_HASH_FIELDS}
+                    for entry in self.settings
+                ),
+                key=lambda x: x["key"],
+            )
         return unsorted_dict
+
+    def wire(self) -> dict[str, Any]:
+        """The manifest as sent to the server; ``settings`` only when there are any."""
+        return self.model_dump(exclude=None if self.settings else {"settings"})
 
     @field_validator("identifier", mode="after")
     def check_identifier(cls, v: str) -> str:

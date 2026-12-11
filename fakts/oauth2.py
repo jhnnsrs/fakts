@@ -449,6 +449,7 @@ def merge_token_response(
     skew: int,
     fallback_client_id: str | None = None,
     revocation_endpoint: str | None = None,
+    settings_endpoint: str | None = None,
 ) -> ActiveFakts:
     """Build a *new* :class:`ActiveFakts` from a token response.
 
@@ -488,6 +489,7 @@ def merge_token_response(
         token_endpoint=token_endpoint,
         report_endpoint=report_endpoint,
         revocation_endpoint=revocation_endpoint,
+        settings_endpoint=settings_endpoint,
         scopes=response.scopes or (previous.auth.scopes if previous else []),
         refresh_token=refresh_token,
         access_token=response.access_token,

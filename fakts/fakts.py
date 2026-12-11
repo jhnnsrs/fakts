@@ -47,6 +47,7 @@ from .models import (
 )
 from .protocols import FaktsCache, FaktsGrant
 from .report import AliasReport
+from .settings import SettingsAnswer, afetch_settings
 from .state import SessionState
 from .utils import truncate
 
@@ -422,6 +423,18 @@ class Fakts(KoiledModel):
         expired.
         """
         return await self._state_session().aget_token(interactive)
+
+    async def aget_settings(self) -> SettingsAnswer:
+        """The values Lok bound to this app's settings; never cached."""
+        return await self._afetch_settings(await self.aload())
+
+    async def _afetch_settings(self, fakts: ActiveFakts) -> SettingsAnswer:
+        return await afetch_settings(
+            fakts,
+            await self.aget_token(),
+            ssl_context=self.ssl_context,
+            allow_insecure_transport=self.allow_insecure_transport,
+        )
 
     async def _arenew_mesh_key(self, fakts: ActiveFakts) -> str:
         """A fresh key for this login's mesh node, asked for with its token."""

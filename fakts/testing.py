@@ -42,6 +42,7 @@ from fakts.models import (
     Requirement,
     SelfFakt,
 )
+from fakts.settings import SettingsAnswer
 
 __all__ = ["TestingFakts", "build_testing_fakts"]
 
@@ -59,6 +60,8 @@ class TestingFakts(Fakts):
 
     tokens: list[str] = Field(default_factory=lambda: ["test-token"])
     token_lifetime: float | None = None
+    settings: dict[str, str] = Field(default_factory=dict)
+    """What ``aget_settings`` answers: the values bound to the app's settings."""
 
     _token_index: int = PrivateAttr(default=0)
 
@@ -75,6 +78,9 @@ class TestingFakts(Fakts):
     ) -> bool:
         """Every alias is reachable in tests."""
         return True
+
+    async def _afetch_settings(self, fakts: ActiveFakts) -> SettingsAnswer:
+        return SettingsAnswer(values=dict(self.settings))
 
     async def _afetch_token(self, interactive: bool = False) -> str:
         # Contract inherited from Fakts._afetch_token: runs while the caller
@@ -117,14 +123,15 @@ def build_testing_fakts(
     token: str = "test-token",
     token_lifetime: float | None = None,
     deployment_name: str = "testing",
+    settings: dict[str, str] | None = None,
 ) -> TestingFakts:
     """Build a :class:`TestingFakts` from a service→URL mapping.
 
     ``aliases`` maps fakts keys to either URL strings or full ``Alias``
     models; each key becomes both a manifest requirement and a granted
     instance, so ``get_alias(key)`` resolves without kwargs. ``tokens``
-    (or the single ``token``) and ``token_lifetime`` are handed to
-    :class:`TestingFakts` unchanged.
+    (or the single ``token``), ``token_lifetime`` and ``settings`` (the bound
+    values ``aget_settings`` answers) are handed to :class:`TestingFakts` unchanged.
 
     The embedded auth points at a ``.invalid`` token endpoint: if anything
     escapes the testing seams and performs a real refresh, it fails loudly
@@ -166,4 +173,5 @@ def build_testing_fakts(
         cache=NoCache(),
         tokens=tokens if tokens is not None else [token],
         token_lifetime=token_lifetime,
+        settings=settings or {},
     )

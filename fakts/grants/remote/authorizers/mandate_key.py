@@ -60,7 +60,7 @@ class MandateKeyAuthorizer(SSLContextModel):
                 {
                     "grant_type": oauth2.MANDATE_KEY_GRANT,
                     "key": self.key.get_secret_value(),
-                    "manifest": json.dumps(self.manifest.model_dump()),
+                    "manifest": json.dumps(self.manifest.wire()),
                     "requested_client_kind": self.requested_client_kind.value,
                     "requested_client_role": self.requested_client_role.value,
                     "request_auth_key": "true" if request_auth_key else "false",
