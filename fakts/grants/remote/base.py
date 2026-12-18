@@ -6,7 +6,7 @@ from fakts.models import ActiveFakts
 from fakts.oauth2 import TOKEN_EXPIRY_SKEW, TokenResponse, merge_token_response
 
 from .authorizers.mandate_key import MandateKeyAuthorizer
-from .errors import RemoteGrantError
+from .errors import DiscoveryError, RemoteGrantError
 from .models import Authorizer, Discovery
 
 logger = logging.getLogger(__name__)
@@ -44,9 +44,13 @@ class RemoteGrant(BaseModel):
         """
         try:
             endpoint = await self.discovery.adiscover()
+        except DiscoveryError:
+            # It already says what failed and where; a wrapper would only bury that.
+            raise
         except Exception as e:
-            raise RemoteGrantError(
-                f"Could not discover the Fakts endpoint using {self.discovery.__class__.__name__}: {e}"
+            url = getattr(self.discovery, "url", None)
+            raise DiscoveryError(
+                f"Could not find the server{f' at {url}' if url else ''}: {e}"
             ) from e
 
         # Before authorizing: otherwise the server mints a client (and the user
